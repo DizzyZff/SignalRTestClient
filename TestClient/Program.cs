@@ -24,9 +24,7 @@ namespace TestClient
 
             Console.CancelKeyPress += OnCancelKeyPress;
 
-            bool continueRunning = true;
-
-            while (continueRunning)
+            while (true)
             {
                 try
                 {
@@ -46,28 +44,13 @@ namespace TestClient
                     }
 
                     Console.WriteLine();
-                    Console.WriteLine("Do you want to start a new session? (y/n) [default: n]:");
-                    string response = Console.ReadLine()?.Trim().ToLowerInvariant();
-
-                    continueRunning = response == "y" || response == "yes";
-                    Console.WriteLine();
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"Unexpected error: {ex.Message}");
                     Console.WriteLine();
-
-                    Console.WriteLine("Do you want to try again? (y/n) [default: n]:");
-                    string response = Console.ReadLine()?.Trim().ToLowerInvariant();
-
-                    continueRunning = response == "y" || response == "yes";
-                    Console.WriteLine();
                 }
             }
-
-            Console.WriteLine("Exiting application...");
-            Console.WriteLine("Press any key to exit...");
-            Console.ReadKey();
         }
 
         /// <summary>
