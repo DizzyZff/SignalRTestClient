@@ -12,6 +12,7 @@ namespace TestClient
     internal class Program
     {
         private static SessionClient client;
+        private static ConcurrentSessionManager concurrentManager;
         private static CancellationTokenSource cts;
 
         static async Task Main(string[] args)
@@ -21,14 +22,69 @@ namespace TestClient
             Console.WriteLine("===========================================");
             Console.WriteLine();
 
+            Console.CancelKeyPress += OnCancelKeyPress;
+
+            bool continueRunning = true;
+
+            while (continueRunning)
+            {
+                try
+                {
+                    Console.WriteLine("Select test mode:");
+                    Console.WriteLine("  1. Single client mode");
+                    Console.WriteLine("  2. Concurrent clients mode (multiple JWT tokens)");
+                    Console.Write("Enter your choice (1 or 2): ");
+                    string modeChoice = Console.ReadLine()?.Trim();
+
+                    if (modeChoice == "2")
+                    {
+                        await RunConcurrentModeAsync();
+                    }
+                    else
+                    {
+                        await RunSingleModeAsync();
+                    }
+
+                    Console.WriteLine();
+                    Console.WriteLine("Do you want to start a new session? (y/n) [default: n]:");
+                    string response = Console.ReadLine()?.Trim().ToLowerInvariant();
+
+                    continueRunning = response == "y" || response == "yes";
+                    Console.WriteLine();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Unexpected error: {ex.Message}");
+                    Console.WriteLine();
+
+                    Console.WriteLine("Do you want to try again? (y/n) [default: n]:");
+                    string response = Console.ReadLine()?.Trim().ToLowerInvariant();
+
+                    continueRunning = response == "y" || response == "yes";
+                    Console.WriteLine();
+                }
+            }
+
+            Console.WriteLine("Exiting application...");
+            Console.WriteLine("Press any key to exit...");
+            Console.ReadKey();
+        }
+
+        /// <summary>
+        /// Runs the application in concurrent mode with multiple JWT tokens.
+        /// </summary>
+        private static async Task RunConcurrentModeAsync()
+        {
+            Console.WriteLine();
+            Console.WriteLine("=== Concurrent Clients Mode ===");
+            Console.WriteLine();
+
             Console.WriteLine("Please enter the base URL (e.g., http://localhost:5000):");
             string baseUrl = Console.ReadLine();
 
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
                 Console.WriteLine("Error: Base URL cannot be empty.");
-                Console.WriteLine("Press any key to exit...");
-                Console.ReadKey();
                 return;
             }
 
@@ -38,16 +94,142 @@ namespace TestClient
             if (string.IsNullOrWhiteSpace(organizationId))
             {
                 Console.WriteLine("Error: Organization ID cannot be empty.");
-                Console.WriteLine("Press any key to exit...");
-                Console.ReadKey();
                 return;
+            }
+
+            Console.WriteLine("Please enter the product type (studio or hub) [default: studio]:");
+            string productType = Console.ReadLine();
+
+            if (string.IsNullOrWhiteSpace(productType))
+            {
+                productType = "studio";
             }
 
             Console.WriteLine();
 
-            var configuration = ClientConfiguration
-                .Create(baseUrl, organizationId)
-                .Build();
+            ClientConfiguration configuration;
+            try
+            {
+                configuration = ClientConfiguration
+                    .Create(baseUrl, organizationId)
+                    .WithProductType(productType)
+                    .Build();
+            }
+            catch (ArgumentException ex)
+            {
+                Console.WriteLine($"Configuration error: {ex.Message}");
+                Console.WriteLine();
+                return;
+            }
+
+            PrintConfiguration(configuration);
+
+            // Collect multiple JWT tokens
+            var jwtTokens = new System.Collections.Generic.List<string>();
+            Console.WriteLine("Enter JWT tokens (one per line).");
+            Console.WriteLine("Enter an empty line when done:");
+            Console.WriteLine();
+
+            int tokenCount = 1;
+            while (true)
+            {
+                Console.Write($"JWT Token {tokenCount}: ");
+                string token = Console.ReadLine();
+
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    if (jwtTokens.Count == 0)
+                    {
+                        Console.WriteLine("Error: At least one JWT token is required.");
+                        return;
+                    }
+                    break;
+                }
+
+                jwtTokens.Add(token.Trim());
+                tokenCount++;
+            }
+
+            Console.WriteLine();
+            Console.WriteLine($"Total tokens entered: {jwtTokens.Count}");
+            Console.WriteLine();
+
+            cts = new CancellationTokenSource();
+
+            try
+            {
+                concurrentManager = new ConcurrentSessionManager(configuration, jwtTokens);
+
+                await concurrentManager.ConnectAllAsync(cts.Token);
+
+                await WaitForCancellation(cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Operation cancelled by user.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+            }
+            finally
+            {
+                await CleanupConcurrent();
+            }
+        }
+
+        /// <summary>
+        /// Runs the application in single client mode.
+        /// </summary>
+        private static async Task RunSingleModeAsync()
+        {
+            Console.WriteLine();
+            Console.WriteLine("=== Single Client Mode ===");
+            Console.WriteLine();
+
+            Console.WriteLine("Please enter the base URL (e.g., http://localhost:5000):");
+            string baseUrl = Console.ReadLine();
+
+            if (string.IsNullOrWhiteSpace(baseUrl))
+            {
+                Console.WriteLine("Error: Base URL cannot be empty.");
+                return;
+            }
+
+            Console.WriteLine("Please enter the organization ID:");
+            string organizationId = Console.ReadLine();
+
+            if (string.IsNullOrWhiteSpace(organizationId))
+            {
+                Console.WriteLine("Error: Organization ID cannot be empty.");
+                return;
+            }
+
+            Console.WriteLine("Please enter the product type (studio or hub) [default: studio]:");
+            string productType = Console.ReadLine();
+
+            if (string.IsNullOrWhiteSpace(productType))
+            {
+                productType = "studio";
+            }
+
+            Console.WriteLine();
+
+            ClientConfiguration configuration;
+            try
+            {
+                configuration = ClientConfiguration
+                    .Create(baseUrl, organizationId)
+                    .WithProductType(productType)
+                    .Build();
+            }
+            catch (ArgumentException ex)
+            {
+                Console.WriteLine($"Configuration error: {ex.Message}");
+                Console.WriteLine();
+                return;
+            }
 
             PrintConfiguration(configuration);
 
@@ -57,15 +239,12 @@ namespace TestClient
             if (string.IsNullOrWhiteSpace(jwtToken))
             {
                 Console.WriteLine("Error: JWT token cannot be empty.");
-                Console.WriteLine("Press any key to exit...");
-                Console.ReadKey();
                 return;
             }
 
             Console.WriteLine();
 
             cts = new CancellationTokenSource();
-            Console.CancelKeyPress += OnCancelKeyPress;
 
             try
             {
@@ -84,16 +263,13 @@ namespace TestClient
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Fatal error: {ex.Message}");
+                Console.WriteLine($"Error: {ex.Message}");
                 Console.WriteLine($"Stack trace: {ex.StackTrace}");
             }
             finally
             {
-                await Cleanup();
+                await CleanupSingle();
             }
-
-            Console.WriteLine("Press any key to exit...");
-            Console.ReadKey();
         }
 
         /// <summary>
@@ -156,9 +332,9 @@ namespace TestClient
         }
 
         /// <summary>
-        /// Cleans up resources before exit.
+        /// Cleans up resources for single client mode.
         /// </summary>
-        private static async Task Cleanup()
+        private static async Task CleanupSingle()
         {
             Console.WriteLine();
             Console.WriteLine("Cleaning up...");
@@ -167,9 +343,32 @@ namespace TestClient
             {
                 await client.DisconnectAsync();
                 client.Dispose();
+                client = null;
             }
 
             cts?.Dispose();
+            cts = null;
+
+            Console.WriteLine("Cleanup complete.");
+        }
+
+        /// <summary>
+        /// Cleans up resources for concurrent mode.
+        /// </summary>
+        private static async Task CleanupConcurrent()
+        {
+            Console.WriteLine();
+            Console.WriteLine("Cleaning up...");
+
+            if (concurrentManager != null)
+            {
+                await concurrentManager.DisconnectAllAsync();
+                concurrentManager.Dispose();
+                concurrentManager = null;
+            }
+
+            cts?.Dispose();
+            cts = null;
 
             Console.WriteLine("Cleanup complete.");
         }
