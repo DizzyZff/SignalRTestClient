@@ -16,6 +16,7 @@ namespace TestClient.Services
         private readonly ClientConfiguration configuration;
         private readonly List<string> jwtTokens;
         private readonly List<SessionClient> clients;
+        private readonly bool verboseMode;
         private readonly object lockObject = new object();
         private bool disposed = false;
 
@@ -50,10 +51,11 @@ namespace TestClient.Services
         /// <summary>
         /// Initializes a new instance of the ConcurrentSessionManager class.
         /// </summary>
-        public ConcurrentSessionManager(ClientConfiguration configuration, List<string> jwtTokens)
+        public ConcurrentSessionManager(ClientConfiguration configuration, List<string> jwtTokens, bool verboseMode = false)
         {
             this.configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             this.jwtTokens = jwtTokens ?? throw new ArgumentNullException(nameof(jwtTokens));
+            this.verboseMode = verboseMode;
 
             if (jwtTokens.Count == 0)
             {
@@ -185,7 +187,7 @@ namespace TestClient.Services
             {
                 Console.WriteLine($"[Client {clientIndex}] Starting connection...");
 
-                var client = new SessionClient(configuration, jwtToken);
+                var client = new SessionClient(configuration, jwtToken, verboseMode);
 
                 client.SessionTerminated += (sender, e) => OnClientSessionTerminated(clientIndex, e);
                 client.SessionConnected += (sender, e) => OnClientSessionConnected(clientIndex, e);

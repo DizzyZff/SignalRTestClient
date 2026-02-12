@@ -14,42 +14,56 @@ namespace TestClient
         private static SessionClient client;
         private static ConcurrentSessionManager concurrentManager;
         private static CancellationTokenSource cts;
+        private static bool verboseMode = false;
+        private static bool isShuttingDown = false;
 
         static async Task Main(string[] args)
         {
-            Console.WriteLine("===========================================");
-            Console.WriteLine("SignalR Test Client - JWT + Long Polling");
-            Console.WriteLine("===========================================");
-            Console.WriteLine();
+            // Parse command-line arguments
+            foreach (var arg in args)
+            {
+                if (arg.Equals("--verbose", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Equals("-v", StringComparison.OrdinalIgnoreCase))
+                {
+                    verboseMode = true;
+                    Console.WriteLine("Verbose mode enabled.");
+                }
+            }
 
             Console.CancelKeyPress += OnCancelKeyPress;
 
-            while (true)
+            try
             {
-                try
-                {
-                    Console.WriteLine("Select test mode:");
-                    Console.WriteLine("  1. Single client mode");
-                    Console.WriteLine("  2. Concurrent clients mode (multiple JWT tokens)");
-                    Console.Write("Enter your choice (1 or 2): ");
-                    string modeChoice = Console.ReadLine()?.Trim();
+                Console.Clear();
+                Console.WriteLine("===========================================");
+                Console.WriteLine("SignalR Test Client - JWT + Long Polling");
+                Console.WriteLine("===========================================");
+                Console.WriteLine();
+                Console.WriteLine("Select test mode:");
+                Console.WriteLine("  1. Single client mode");
+                Console.WriteLine("  2. Concurrent clients mode (multiple JWT tokens)");
+                Console.Write("Enter your choice (1 or 2): ");
+                string modeChoice = Console.ReadLine()?.Trim();
 
-                    if (modeChoice == "2")
-                    {
-                        await RunConcurrentModeAsync();
-                    }
-                    else
-                    {
-                        await RunSingleModeAsync();
-                    }
+                if (isShuttingDown) return;
 
-                    Console.WriteLine();
-                }
-                catch (Exception ex)
+                Console.Clear();
+
+                if (modeChoice == "2")
                 {
-                    Console.WriteLine($"Unexpected error: {ex.Message}");
-                    Console.WriteLine();
+                    await RunConcurrentModeAsync();
                 }
+                else
+                {
+                    await RunSingleModeAsync();
+                }
+
+                Console.WriteLine();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Unexpected error: {ex.Message}");
+                Console.WriteLine();
             }
         }
 
@@ -65,6 +79,8 @@ namespace TestClient
             Console.WriteLine("Please enter the base URL (e.g., http://localhost:5000):");
             string baseUrl = Console.ReadLine();
 
+            if (isShuttingDown) return;
+
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
                 Console.WriteLine("Error: Base URL cannot be empty.");
@@ -74,6 +90,8 @@ namespace TestClient
             Console.WriteLine("Please enter the organization ID:");
             string organizationId = Console.ReadLine();
 
+            if (isShuttingDown) return;
+
             if (string.IsNullOrWhiteSpace(organizationId))
             {
                 Console.WriteLine("Error: Organization ID cannot be empty.");
@@ -82,6 +100,8 @@ namespace TestClient
 
             Console.WriteLine("Please enter the product type (studio or hub) [default: studio]:");
             string productType = Console.ReadLine();
+
+            if (isShuttingDown) return;
 
             if (string.IsNullOrWhiteSpace(productType))
             {
@@ -119,6 +139,8 @@ namespace TestClient
                 Console.Write($"JWT Token {tokenCount}: ");
                 string token = Console.ReadLine();
 
+                if (isShuttingDown) return;
+
                 if (string.IsNullOrWhiteSpace(token))
                 {
                     if (jwtTokens.Count == 0)
@@ -141,7 +163,7 @@ namespace TestClient
 
             try
             {
-                concurrentManager = new ConcurrentSessionManager(configuration, jwtTokens);
+                concurrentManager = new ConcurrentSessionManager(configuration, jwtTokens, verboseMode);
 
                 await concurrentManager.ConnectAllAsync(cts.Token);
 
@@ -174,6 +196,8 @@ namespace TestClient
             Console.WriteLine("Please enter the base URL (e.g., http://localhost:5000):");
             string baseUrl = Console.ReadLine();
 
+            if (isShuttingDown) return;
+
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
                 Console.WriteLine("Error: Base URL cannot be empty.");
@@ -183,6 +207,8 @@ namespace TestClient
             Console.WriteLine("Please enter the organization ID:");
             string organizationId = Console.ReadLine();
 
+            if (isShuttingDown) return;
+
             if (string.IsNullOrWhiteSpace(organizationId))
             {
                 Console.WriteLine("Error: Organization ID cannot be empty.");
@@ -191,6 +217,8 @@ namespace TestClient
 
             Console.WriteLine("Please enter the product type (studio or hub) [default: studio]:");
             string productType = Console.ReadLine();
+
+            if (isShuttingDown) return;
 
             if (string.IsNullOrWhiteSpace(productType))
             {
@@ -219,6 +247,8 @@ namespace TestClient
             Console.WriteLine("Please enter your JWT token:");
             string jwtToken = Console.ReadLine();
 
+            if (isShuttingDown) return;
+
             if (string.IsNullOrWhiteSpace(jwtToken))
             {
                 Console.WriteLine("Error: JWT token cannot be empty.");
@@ -231,7 +261,7 @@ namespace TestClient
 
             try
             {
-                client = new SessionClient(configuration, jwtToken);
+                client = new SessionClient(configuration, jwtToken, verboseMode);
 
                 client.SessionTerminated += OnSessionTerminated;
                 client.SessionConnected += OnSessionConnected;
@@ -295,6 +325,7 @@ namespace TestClient
         {
             Console.WriteLine("\nShutdown signal received...");
             e.Cancel = true;
+            isShuttingDown = true;
             cts?.Cancel();
         }
 
@@ -304,6 +335,7 @@ namespace TestClient
         private static void OnSessionTerminated(object sender, Models.SessionTerminatedMessage e)
         {
             Console.WriteLine("Session terminated event received - initiating shutdown...");
+            isShuttingDown = true;
             cts?.Cancel();
         }
 

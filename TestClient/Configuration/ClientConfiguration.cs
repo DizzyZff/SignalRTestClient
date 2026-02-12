@@ -96,6 +96,16 @@ namespace TestClient.Configuration
         }
 
         /// <summary>
+        /// Gets the logout endpoint URL for terminating a session.
+        /// </summary>
+        /// <param name="sessionId">The session ID to terminate.</param>
+        public string GetLogoutUrl(Guid sessionId)
+        {
+            string apiPrefix = IsLocalhost ? "" : "/api";
+            return $"{BaseUrl}{apiPrefix}/v{ApiVersion}/products/Organizations/{OrganizationId}/{ProductType}/sessions/{sessionId}";
+        }
+
+        /// <summary>
         /// Gets the hub URL.
         /// </summary>
         public string GetHubUrl()
