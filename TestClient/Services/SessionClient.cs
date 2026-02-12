@@ -20,6 +20,7 @@ namespace TestClient.Services
         private readonly ClientConfiguration configuration;
         private readonly string jwtToken;
         private readonly HttpClient httpClient;
+        private readonly bool verboseMode;
 
         private HubConnection connection;
         private Timer heartbeatTimer;
@@ -49,11 +50,12 @@ namespace TestClient.Services
         /// <summary>
         /// Initializes a new instance of the SessionClient class.
         /// </summary>
-        public SessionClient(ClientConfiguration configuration, string jwtToken)
+        public SessionClient(ClientConfiguration configuration, string jwtToken, bool verboseMode = false)
         {
             this.configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             this.jwtToken = jwtToken ?? throw new ArgumentNullException(nameof(jwtToken));
             this.httpClient = new HttpClient();
+            this.verboseMode = verboseMode;
         }
 
         /// <summary>
@@ -63,8 +65,8 @@ namespace TestClient.Services
         {
             try
             {
-                Console.WriteLine("=== Starting Connection Process ===");
-                Console.WriteLine();
+                LogVerbose("=== Starting Connection Process ===");
+                LogVerbose("");
 
                 var sessionResponse = await LoginAsync(cancellationToken);
                 if (sessionResponse == null || sessionResponse.SessionId == Guid.Empty)
@@ -108,6 +110,9 @@ namespace TestClient.Services
 
             StopHeartbeat();
 
+            // Terminate session on server via HTTP DELETE
+            await LogoutAsync();
+
             if (connection != null && connection.State == HubConnectionState.Connected)
             {
                 await LeaveSessionAsync();
@@ -142,16 +147,27 @@ namespace TestClient.Services
             httpClient?.Dispose();
         }
 
+        /// <summary>
+        /// Logs a message only when verbose mode is enabled.
+        /// </summary>
+        private void LogVerbose(string message)
+        {
+            if (verboseMode)
+            {
+                Console.WriteLine(message);
+            }
+        }
+
         #region Private Methods - Login
 
         private async Task<SessionResponse> LoginAsync(CancellationToken cancellationToken)
         {
-            Console.WriteLine("Logging in to obtain session ID...");
+            LogVerbose("Logging in to obtain session ID...");
 
             try
             {
                 string loginUrl = configuration.GetLoginUrl();
-                Console.WriteLine($"Login URL: {loginUrl}");
+                LogVerbose($"Login URL: {loginUrl}");
 
                 var loginRequest = new
                 {
@@ -167,7 +183,7 @@ namespace TestClient.Services
                 };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwtToken);
 
-                Console.WriteLine("Sending login request...");
+                LogVerbose("Sending login request...");
                 HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
@@ -179,7 +195,7 @@ namespace TestClient.Services
                 }
 
                 string responseContent = await response.Content.ReadAsStringAsync();
-                Console.WriteLine($"Login response: {responseContent}");
+                LogVerbose($"Login response: {responseContent}");
 
                 var sessionResponse = JsonSerializer.Deserialize<SessionResponse>(responseContent, new JsonSerializerOptions
                 {
@@ -192,7 +208,7 @@ namespace TestClient.Services
                     return null;
                 }
 
-                Console.WriteLine("Login successful!");
+                LogVerbose("Login successful!");
                 return sessionResponse;
             }
             catch (Exception ex)
@@ -202,17 +218,56 @@ namespace TestClient.Services
             }
         }
 
+        private async Task<bool> LogoutAsync(CancellationToken cancellationToken = default)
+        {
+            if (sessionId == Guid.Empty)
+            {
+                LogVerbose("Logout skipped: No active session ID.");
+                return true;
+            }
+
+            LogVerbose("Logging out to terminate session on server...");
+
+            try
+            {
+                string logoutUrl = configuration.GetLogoutUrl(sessionId);
+                LogVerbose($"Logout URL: {logoutUrl}");
+
+                var request = new HttpRequestMessage(HttpMethod.Delete, logoutUrl);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwtToken);
+
+                LogVerbose("Sending logout request...");
+                HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    string errorContent = await response.Content.ReadAsStringAsync();
+                    Console.WriteLine($"Logout failed with status {response.StatusCode}");
+                    Console.WriteLine($"Error: {errorContent}");
+                    return false;
+                }
+
+                LogVerbose("Logout successful! Session terminated on server.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Logout error: {ex.Message}");
+                return false;
+            }
+        }
+
         #endregion
 
         #region Private Methods - Connection
 
         private void BuildConnection()
         {
-            Console.WriteLine("Building SignalR connection...");
+            LogVerbose("Building SignalR connection...");
 
             string hubUrl = configuration.GetHubUrl();
-            Console.WriteLine($"Hub URL: {hubUrl}");
-            Console.WriteLine($"Negotiation will be attempted at: {hubUrl}/negotiate");
+            LogVerbose($"Hub URL: {hubUrl}");
+            LogVerbose($"Negotiation will be attempted at: {hubUrl}/negotiate");
 
             connection = new HubConnectionBuilder()
                 .WithUrl(hubUrl, options =>
@@ -236,7 +291,7 @@ namespace TestClient.Services
                 .WithAutomaticReconnect()
                 .ConfigureLogging(logging =>
                 {
-                    logging.SetMinimumLevel(LogLevel.Trace);
+                    logging.SetMinimumLevel(verboseMode ? LogLevel.Trace : LogLevel.Error);
                     logging.AddConsole();
                 })
                 .Build();
@@ -247,13 +302,13 @@ namespace TestClient.Services
 
             RegisterHubMethodHandlers();
 
-            Console.WriteLine("Connection configured with long polling transport.");
-            Console.WriteLine($"Timeout: {30} seconds, Handshake timeout: {15} seconds");
+            LogVerbose("Connection configured with long polling transport.");
+            LogVerbose($"Timeout: {30} seconds, Handshake timeout: {15} seconds");
         }
 
         private void RegisterHubMethodHandlers()
         {
-            Console.WriteLine("Registering hub method handlers...");
+            LogVerbose("Registering hub method handlers...");
 
             connection.On<SessionTerminatedMessage>("OnSessionTerminated", (message) =>
             {
@@ -277,24 +332,24 @@ namespace TestClient.Services
                 SessionConnected?.Invoke(this, message);
             });
 
-            Console.WriteLine("Hub method handlers registered.");
+            LogVerbose("Hub method handlers registered.");
         }
 
         private async Task StartConnectionAsync(CancellationToken cancellationToken)
         {
-            Console.WriteLine("Starting connection...");
-            Console.WriteLine($"Initial connection state: {connection.State}");
+            LogVerbose("Starting connection...");
+            LogVerbose($"Initial connection state: {connection.State}");
 
             try
             {
-                Console.WriteLine("Attempting to establish SignalR connection...");
-                Console.WriteLine("This will attempt negotiation and then establish transport...");
+                LogVerbose("Attempting to establish SignalR connection...");
+                LogVerbose("This will attempt negotiation and then establish transport...");
 
                 await connection.StartAsync(cancellationToken);
 
-                Console.WriteLine($"Connected! ConnectionId: {connection.ConnectionId}");
-                Console.WriteLine($"Connection State: {connection.State}");
-                Console.WriteLine();
+                LogVerbose($"Connected! ConnectionId: {connection.ConnectionId}");
+                LogVerbose($"Connection State: {connection.State}");
+                LogVerbose("");
             }
             catch (HttpRequestException httpEx)
             {
@@ -326,7 +381,7 @@ namespace TestClient.Services
 
         private async Task JoinSessionAsync(CancellationToken cancellationToken)
         {
-            Console.WriteLine("Joining session...");
+            LogVerbose("Joining session...");
 
             try
             {
@@ -345,15 +400,15 @@ namespace TestClient.Services
 
                 if (response.Success)
                 {
-                    Console.WriteLine($"Successfully joined session!");
-                    Console.WriteLine($"  Message: {response.Message}");
+                    LogVerbose($"Successfully joined session!");
+                    LogVerbose($"  Message: {response.Message}");
                 }
                 else
                 {
                     throw new InvalidOperationException($"Failed to join session: {response.Message}");
                 }
 
-                Console.WriteLine();
+                LogVerbose("");
             }
             catch (Exception ex)
             {
@@ -364,7 +419,7 @@ namespace TestClient.Services
 
         private async Task LeaveSessionAsync(CancellationToken cancellationToken = default)
         {
-            Console.WriteLine("Leaving session...");
+            LogVerbose("Leaving session...");
 
             try
             {
@@ -379,7 +434,7 @@ namespace TestClient.Services
                 };
 
                 await connection.InvokeAsync<SessionHubResponse>("LeaveSession", leaveMessage, cancellationToken);
-                Console.WriteLine("Left session successfully.");
+                LogVerbose("Left session successfully.");
             }
             catch (Exception ex)
             {
@@ -393,7 +448,7 @@ namespace TestClient.Services
 
         private void StartHeartbeat()
         {
-            Console.WriteLine($"Starting heartbeat timer (interval: {configuration.HeartbeatInterval.TotalMinutes} minutes)...");
+            LogVerbose($"Starting heartbeat timer (interval: {configuration.HeartbeatInterval.TotalMinutes} minutes)...");
             StopHeartbeat();
             heartbeatTimer = new Timer(
                 async _ => await SendHeartbeatAsync(),
@@ -414,7 +469,7 @@ namespace TestClient.Services
             {
                 if (connection == null || connection.State != HubConnectionState.Connected)
                 {
-                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Heartbeat skipped: Not connected");
+                    LogVerbose($"[{DateTime.Now:HH:mm:ss}] Heartbeat skipped: Not connected");
                     return;
                 }
 
@@ -428,7 +483,7 @@ namespace TestClient.Services
 
                 if (response.Success)
                 {
-                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Heartbeat sent successfully");
+                    LogVerbose($"[{DateTime.Now:HH:mm:ss}] Heartbeat sent successfully");
                 }
                 else
                 {
